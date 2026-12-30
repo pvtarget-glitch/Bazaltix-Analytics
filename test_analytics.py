@@ -1,0 +1,87 @@
+import json
+import secrets
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import main
+
+
+class Analytics(unittest.TestCase):
+    def setUp(self):
+        tmp=self.enterContext(tempfile.TemporaryDirectory())
+        password=secrets.token_hex(18)
+        self.enterContext(patch.multiple(main,DB=Path(tmp)/"test.db",PASSWORD=password))
+        self.client=self.enterContext(TestClient(main.app))
+        token=self.client.post("/api/login",json=dict(password=password)).json()["token"]
+        self.auth={"Authorization":"Bearer "+token}
+        self.origin="https://example.org"
+        self.site=self.client.post("/api/sites",headers=self.auth,json=dict(origin=self.origin)).json()["id"]
+        self.url="/api/sites/"+self.site
+
+    def send(self,sid="a",event="view",**data):
+        return self.client.post("/api/collect/"+self.site,
+            headers={"Origin":self.origin,"Content-Type":"text/plain;charset=UTF-8"},
+            content=json.dumps(dict({"sid":sid*32,"event":event,"path":"/"},**data)))
+
+    def report(self):
+        return self.client.get(self.url+"/report?days=7",headers=self.auth).raise_for_status().json()
+
+    def test_campaigns(self):
+        self.client.put(self.url,headers=self.auth,json=dict(steps=["start","form_sent"],keep=30)).raise_for_status()
+        for sid in "abc":
+            self.send(sid,campaign="winter" if sid!="c" else "summer").raise_for_status()
+        for event in ("start","form_sent","form_sent"):
+            self.send("a",event,campaign="summer").raise_for_status()
+        self.send("c","form_sent")
+        self.send("c","start")
+        data=self.report()
+        self.assertEqual(len(data["daily"]),7)
+        self.assertEqual(data["daily"][-1]["goals"],2)
+        self.assertEqual(data["funnel"],[["start",2],["form_sent",1]])
+        self.assertEqual(data["events"][0],["form_sent",3])
+        self.assertEqual([(c["campaign"],c["goals"],c["visits"]) for c in data["campaigns"]],
+                         [("winter",1,2),("summer",1,1)])
+
+    def test_origin_and_schema(self):
+        self.assertEqual(self.send().headers["access-control-allow-origin"],self.origin)
+        for kwargs in [dict(email="test"),dict(path="/?token=test"),dict(ref="site.org/a"),dict(source="x@y"),
+                       dict(event="invalid event"),dict(campaign="x"*65)]:
+            self.assertEqual(self.send(**kwargs).status_code,400)
+        self.assertEqual(self.send(body="x"*2100).status_code,413)
+        self.origin="https://other.example"
+        self.assertEqual(self.send().status_code,403)
+        self.assertEqual(self.report()["pages"],[["/",1]])
+
+    def test_retention_and_delete(self):
+        with patch.object(main,"day",return_value=main.day(2)):
+            self.send()
+        self.send()
+        self.assertEqual(self.report()["pages"],[["/",2]])
+        self.client.put(self.url,headers=self.auth,json=dict(steps=["lead"],keep=1)).raise_for_status()
+        with main.database() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM hits").fetchone()[0],1)
+        self.client.delete(self.url,headers=self.auth).raise_for_status()
+        self.assertEqual(self.send().status_code,404)
+        with main.database() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM hits").fetchone()[0],0)
+
+    def test_sites_and_auth(self):
+        self.assertEqual(self.client.get(self.url+"/report").status_code,401)
+        self.assertEqual(self.client.delete(self.url).status_code,401)
+        self.assertEqual(self.client.post("/api/sites",headers=self.auth,json=dict(origin=self.origin+"/")).status_code,409)
+        self.send()
+        second=self.client.post("/api/sites",headers=self.auth,json=dict(origin="https://other.org")).json()["id"]
+        self.url="/api/sites/"+second
+        self.assertFalse(self.report()["pages"])
+        self.client.post("/api/logout",headers=self.auth)
+        self.assertEqual(self.client.get("/api/sites",headers=self.auth).status_code,401)
+
+    def test_admin_settings(self):
+        for steps in [[],["view"],["x","!"]]:
+            self.assertGreaterEqual(self.client.put(self.url,headers=self.auth,json=dict(steps=steps,keep=10)).status_code,400)
+        self.assertEqual(self.client.get(self.url+"/report?days=-1",headers=self.auth).status_code,400)
+        self.assertEqual(self.client.get("/api/health").json()["version"],main.VERSION)

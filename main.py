@@ -1,0 +1,298 @@
+"""Bazaltix Analytics: first-touch reports for a single self-hosted installation."""
+import asyncio
+import hashlib
+import os
+import re
+import secrets
+import sqlite3
+import time
+from collections import Counter, defaultdict, deque
+from contextlib import asynccontextmanager, closing, contextmanager, suppress
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+VERSION = "0.1.0"
+DB = Path("data/analytics.sqlite")
+PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+sessions = {}
+attempts = deque()
+NAME = r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$"
+TAG = r"^[\w .+-]{0,64}$"
+
+
+def day(offset=0):
+    return (datetime.now(timezone.utc).date()-timedelta(days=offset)).isoformat()
+
+
+@contextmanager
+def database():
+    with closing(sqlite3.connect(DB, timeout=5)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        with db:
+            yield db
+
+
+def cleanup(db):
+    for site in db.execute("SELECT id,keep FROM sites").fetchall():
+        db.execute("DELETE FROM visits WHERE site=? AND day<?", (site["id"],day(site["keep"]-1)))
+
+
+async def maintenance():
+    while True:
+        await asyncio.sleep(3600)
+        with database() as db:
+            cleanup(db)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if len(PASSWORD)<16:
+        raise RuntimeError("Set ADMIN_PASSWORD (16+ characters)")
+    DB.parent.mkdir(exist_ok=True)
+    with database() as db:
+        db.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS sites(
+            id TEXT PRIMARY KEY, origin TEXT UNIQUE, keep INTEGER, steps TEXT);
+        CREATE TABLE IF NOT EXISTS visits(
+            id INTEGER PRIMARY KEY, site TEXT REFERENCES sites(id) ON DELETE CASCADE,
+            day TEXT, sid TEXT, ref TEXT, source TEXT, medium TEXT, campaign TEXT,
+            UNIQUE(site,day,sid));
+        CREATE TABLE IF NOT EXISTS hits(
+            id INTEGER PRIMARY KEY, visit INTEGER REFERENCES visits(id) ON DELETE CASCADE,
+            path TEXT, event TEXT);
+        CREATE INDEX IF NOT EXISTS history ON hits(visit,id);
+        """)
+        cleanup(db)
+    task = asyncio.create_task(maintenance())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        sessions.clear()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static",StaticFiles(directory="static"))
+app.mount("/assets",StaticFiles(directory="assets"))
+
+
+@app.middleware("http")
+async def headers(request, call_next):
+    res = await call_next(request)
+    res.headers["Cache-Control"] = "no-store"
+    res.headers["Referrer-Policy"] = "no-referrer"
+    res.headers["X-Content-Type-Options"] = "nosniff"
+    res.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+    return res
+
+
+@app.get("/")
+def index():
+    return FileResponse("static/index.html")
+
+
+@app.get("/.well-known/bazaltix.json")
+def manifest():
+    return dict(id="analytics",name="Bazaltix Analytics",spec="1.0",version=VERSION,
+                api=["analytics.reports.v1"],accepts=["analytics.event.v1"],publishes=[])
+
+
+@app.get("/api/health")
+def health():
+    with database() as db:
+        db.execute("SELECT id FROM sites LIMIT 1")
+    return dict(status="ok",version=VERSION)
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+
+
+class Login(Model):
+    password: str = Field(max_length=512)
+
+
+@app.post("/api/login")
+async def login(data:Login):
+    now = time.monotonic()
+    while attempts and attempts[0]<now-60:
+        attempts.popleft()
+    if len(attempts)>=15:
+        raise HTTPException(429,"Повторите через минуту")
+    if not secrets.compare_digest(data.password.encode(),PASSWORD.encode()):
+        attempts.append(now)
+        raise HTTPException(401,"Неверный пароль")
+    for key in list(sessions):
+        if sessions[key]<now:
+            del sessions[key]
+    token = secrets.token_urlsafe(32)
+    sessions["Bearer "+token] = now+43200
+    return dict(token=token)
+
+
+def admin(request:Request):
+    key = request.headers.get("authorization")
+    if sessions.get(key,0)<=time.monotonic():
+        raise HTTPException(401,"Войдите снова")
+    return key
+
+
+@app.post("/api/logout")
+def logout(key=Depends(admin)):
+    sessions.pop(key,None)
+    return {}
+
+
+class Site(Model):
+    origin: str = Field(max_length=255)
+
+
+class Rules(Model):
+    keep: int = Field(ge=1,le=730)
+    steps: list[str] = Field(min_length=1,max_length=5)
+
+
+def site_for(db,site):
+    row = db.execute("SELECT * FROM sites WHERE id=?",(site,)).fetchone()
+    if not row:
+        raise HTTPException(404,"Сайт не найден")
+    return row
+
+
+@app.get("/api/sites")
+def sites(key=Depends(admin)):
+    with database() as db:
+        return dict(version=VERSION,sites=[dict(r) for r in db.execute("SELECT * FROM sites ORDER BY origin")])
+
+
+@app.post("/api/sites")
+def add(data:Site,key=Depends(admin)):
+    try:
+        u = urlsplit(data.origin)
+        if (u.scheme not in ("https","http") or not u.hostname or u.username is not None
+                or u.path not in ("","/") or u.query or u.fragment):
+            raise ValueError()
+        host = u.hostname.encode("idna").decode().lower()
+        if not re.fullmatch(r"[a-z0-9.-]+",host):
+            raise ValueError()
+        port = u.port
+        suffix = "" if port in (None,443 if u.scheme=="https" else 80) else f":{port}"
+        origin = f"{u.scheme}://{host}{suffix}"
+    except ValueError:
+        raise HTTPException(400,"Укажите адрес сайта без пути, например https://example.org")
+    with database() as db:
+        site = secrets.token_hex(12)
+        try:
+            db.execute("INSERT INTO sites VALUES(?,?,90,'form_sent')",(site,origin))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,"Этот сайт уже подключён")
+        return {"id":site}
+
+
+@app.put("/api/sites/{site}")
+def update(site:str,data:Rules,key=Depends(admin)):
+    if any(not re.fullmatch(NAME,s) or s=="view" for s in data.steps):
+        raise HTTPException(400,"Название события должно начинаться с латинской буквы. Допустимы цифры, _ и -")
+    with database() as db:
+        site_for(db,site)
+        db.execute("UPDATE sites SET keep=?,steps=? WHERE id=?",(data.keep,",".join(data.steps),site))
+        cleanup(db)
+    return {}
+
+
+@app.delete("/api/sites/{site}")
+def delete(site:str,key=Depends(admin)):
+    with database() as db:
+        db.execute("DELETE FROM sites WHERE id=?",(site,))
+    return {}
+
+
+class Hit(Model):
+    sid: str = Field(pattern=r"^[a-f0-9]{32}$")
+    path: str = Field(pattern=r"^/[\w./~-]{0,159}$")
+    event: str = Field(pattern=NAME)
+    ref: str = Field(default="",pattern=r"^[a-zA-Z0-9.-]{0,253}$")
+    source: str = Field(default="",pattern=TAG)
+    medium: str = Field(default="",pattern=TAG)
+    campaign: str = Field(default="",pattern=TAG)
+
+
+@app.post("/api/collect/{site}")
+async def collect(site:str,request:Request):
+    if request.headers.get("content-type","").split(";")[0]!="text/plain":
+        raise HTTPException(415)
+    raw = bytearray()
+    async for part in request.stream():
+        if len(raw)+len(part)>2048:
+            raise HTTPException(413)
+        raw.extend(part)
+    try:
+        hit = Hit.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(400,"Недопустимое событие")
+    today = day()
+    with database() as db:
+        if request.headers.get("origin")!=site_for(db,site)["origin"]:
+            raise HTTPException(403)
+        sid = hashlib.sha256((site+today+hit.sid).encode()).hexdigest()
+        db.execute("INSERT OR IGNORE INTO visits(site,day,sid,ref,source,medium,campaign) VALUES(?,?,?,?,?,?,?)",
+                   (site,today,sid,hit.ref,hit.source,hit.medium,hit.campaign))
+        db.execute("""INSERT INTO hits(visit,path,event)
+                    SELECT id,?,? FROM visits WHERE site=? AND day=? AND sid=?""",
+                   (hit.path,hit.event,site,today,sid))
+    return Response(status_code=204,headers={"Access-Control-Allow-Origin":request.headers["origin"],"Vary":"Origin"})
+
+
+@app.get("/api/sites/{site}/report")
+def report(site:str,days:int=30,key=Depends(admin)):
+    if days not in (7,14,30,90):
+        raise HTTPException(400)
+    with database() as db:
+        settings = site_for(db,site)
+        steps = settings["steps"].split(",")
+        dates = {day(i):dict(visits=0,views=0,goals=0) for i in reversed(range(min(days,settings["keep"])))}
+        pages,refs,events = Counter(),Counter(),Counter()
+        campaigns = defaultdict(lambda:dict(visits=0,goals=0))
+        funnel = [0]*len(steps)
+        previous = None
+        rows = db.execute("""SELECT v.id,v.day,v.ref,v.source,v.medium,v.campaign,h.path,h.event
+            FROM visits v JOIN hits h ON v.id=h.visit
+            WHERE v.site=? AND v.day>=? ORDER BY v.day,v.sid,h.id""",(site,min(dates)))
+        for r in rows:
+            bucket = dates[r["day"]]
+            if previous!=r["id"]:
+                previous = r["id"]
+                progress = 0
+                converted = False
+                bucket["visits"]+=1
+                refs[r["ref"] or "Прямые переходы"]+=1
+                group = campaigns[r["source"],r["medium"],r["campaign"]]
+                group["visits"]+=1
+            event = r["event"]
+            if event=="view":
+                bucket["views"]+=1
+                pages[r["path"]]+=1
+                continue
+            events[event]+=1
+            if progress<len(steps) and event==steps[progress]:
+                funnel[progress]+=1
+                progress+=1
+            if not converted and event==steps[-1]:
+                converted=True
+                group["goals"]+=1
+                bucket["goals"]+=1
+        return dict(daily=[dict(date=d,**v) for d,v in dates.items()],
+                    pages=pages.most_common(10),refs=refs.most_common(10),events=events.most_common(10),
+                    campaigns=[dict(source=s,medium=m,campaign=c,**v) for (s,m,c),v in
+                               sorted(campaigns.items(),key=lambda x:-x[1]["visits"])[:100]],
+                    funnel=list(zip(steps,funnel)))

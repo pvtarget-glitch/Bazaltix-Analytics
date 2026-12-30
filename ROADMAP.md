@@ -2,13 +2,15 @@
 
 [README](README.md) · [English](#english) · [Bazaltix](https://github.com/pvtarget-glitch/Bazaltix-Foundation/blob/main/CATALOG.md)
 
-Порядок работ предварительный. Дата выпуска не назначена.
+0.1.0 · Самостоятельная аналитика сайтов.
 
-- [ ] **1.** Подготовить лёгкий JavaScript-счётчик и локальный приём событий с явным перечнем полей.
-- [ ] **2.** Показать посещаемость, источники переходов, популярные страницы и UTM-метки.
-- [ ] **3.** Добавить цели, конверсии и воронки для пользовательских событий.
-- [ ] **4.** Настроить сроки хранения, удаление данных и исключение чувствительных параметров URL.
-- [ ] **5.** Проверить отчёты на контрольном наборе событий и исключить передачу значений полей форм.
+- [x] **1.** Подготовить лёгкий JavaScript-счётчик и локальный приём событий с явным перечнем полей.
+- [x] **2.** Показать посещаемость, источники переходов, популярные страницы и UTM-метки.
+- [x] **3.** Добавить цели, конверсии и воронки для пользовательских событий.
+- [x] **4.** Настроить сроки хранения, удаление данных и исключение чувствительных параметров URL.
+- [x] **5.** Проверить отчёты на контрольном наборе событий и исключить передачу значений полей форм.
+
+- [ ] **6.** Подключить CMS, Forms и агрегированные результаты CRM с разрешения владельца.
 
 ### Сценарий приёмки
 
@@ -18,13 +20,15 @@
 
 ## English
 
-The order is provisional. No release date has been set.
+0.1.0 · Standalone site analytics.
 
-- [ ] **1.** Build a lightweight JavaScript tracker and a local collector with an explicit field allowlist.
-- [ ] **2.** Report visits, referrers, popular pages and UTM tags.
-- [ ] **3.** Add goals, conversion rates and funnels for custom events.
-- [ ] **4.** Configure retention, deletion and exclusion of sensitive URL parameters.
-- [ ] **5.** Reconcile reports against a known event set and exclude form field values from collection.
+- [x] **1.** Build a lightweight JavaScript tracker and a local collector with an explicit field allowlist.
+- [x] **2.** Report visits, referrers, popular pages and UTM tags.
+- [x] **3.** Add goals, conversion rates and funnels for custom events.
+- [x] **4.** Configure retention, deletion and exclusion of sensitive URL parameters.
+- [x] **5.** Reconcile reports against a known event set and exclude form field values from collection.
+
+- [ ] **6.** Integrate CMS, Forms and aggregated CRM outcomes with owner permission.
 
 ### Acceptance scenario
 
