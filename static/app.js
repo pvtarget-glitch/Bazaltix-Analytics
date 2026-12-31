@@ -68,6 +68,8 @@ function modal(create){
   $('create').hidden=!create;$('rules').hidden=create
   if(!create){
     $('code').value='<script defer referrerpolicy="no-referrer" src="'+location.origin+'/static/tracker.js" data-site="'+site.id+'"></script>'
+    $('partner').open=false
+    resetPartner()
     const f=$('rules').elements
     f.keep.value=site.keep;f.steps.value=site.steps;example()
     $('copy').textContent='Скопировать код'
@@ -183,13 +185,13 @@ async function refresh(){
   bars('funnel',[['Все визиты',v],...data.funnel])
   $('campaigns').replaceChildren(...data.campaigns.map(c=>{
     const row=node('tr')
-    for(const val of [c.source,c.medium,c.campaign,fmt(c.visits),fmt(c.goals),percent(c.goals,c.visits)])
+    for(const val of [c.source,c.medium,c.campaign,fmt(c.visits),fmt(c.goals),percent(c.goals,c.visits),fmt(c.orders),fmt(c.done)])
       row.append(node('td',val||'—'))
     return row
   }))
   if(!v){
     const row=node('tr'),cell=node('td','Нет визитов. Проверьте подключение в разделе «Счётчик и цели».')
-    cell.colSpan=6;row.append(cell);$('campaigns').append(row)
+    cell.colSpan=8;row.append(cell);$('campaigns').append(row)
   }
 }
 $('refresh').onclick=refresh
@@ -200,4 +202,27 @@ $('demo').onclick=async()=>{
   await load(result.id)
   $('openDemo').focus()
   notice('Нажмите «Открыть демосайт» и отправьте тестовую заявку')
+}
+
+function resetPartner(){
+  $('secret').value='';$('secret').hidden=true
+  $('issue').textContent=site.linked?'Заменить ключ':'Создать ключ'
+  $('revoke').hidden=!site.linked
+}
+$('modal').addEventListener('close',()=>{$('secret').value=''})
+$('issue').onclick=async()=>{
+  if(site.linked&&!confirm('Заменить ключ Forms? Старый ключ перестанет работать.'))return
+  const current=site
+  const data=await api('sites/'+site.id+'/partner','POST')
+  current.linked=true
+  if(current!==site||!$('modal').open)return
+  resetPartner()
+  $('secret').hidden=false
+  $('secret').value='ANALYTICS_URL='+location.origin+'\nANALYTICS_KEY='+data.secret
+  $('secret').select()
+}
+$('revoke').onclick=async()=>{
+  if(!confirm('Отключить новые события Forms и CRM? История сохранится.'))return
+  await api('sites/'+site.id+'/partner','DELETE')
+  site.linked=false;resetPartner()
 }

@@ -77,3 +77,6 @@ header strong{grid-column:span 2}
 #version{justify-self:end}
 #theme{grid-column:3}
 }
+#partner{margin-top:16px;padding:12px;border:1px solid var(--bz-line);border-radius:10px}
+#partner summary{cursor:pointer;color:var(--accent)}
+#secret{min-height:110px;font:13px/1.5 monospace;overflow-wrap:anywhere}

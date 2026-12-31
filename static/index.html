@@ -33,7 +33,7 @@
 <section class="bz-card"><h2>Источники переходов</h2><p>Визиты по домену</p><div id="refs"></div></section>
 </div>
 <section class="bz-card"><h2>Рекламные кампании</h2><p>Первый переход за визит · до 100 комбинаций UTM</p>
-<div class="scroll"><table><thead><tr><th>Источник</th><th>Канал</th><th>Кампания</th><th>Визиты</th><th>Цели</th><th>Конверсия</th></tr></thead><tbody id="campaigns"></tbody></table></div></section>
+<div class="scroll"><table><thead><tr><th>Источник</th><th>Канал</th><th>Кампания</th><th>Визиты</th><th>Цели</th><th>Конверсия</th><th>Заказы</th><th>Выполнено</th></tr></thead><tbody id="campaigns"></tbody></table></div></section>
 <div class="grid">
 <section class="bz-card"><h2>Воронка</h2><p>Визиты с последовательным прохождением шагов</p><div id="funnel"></div></section>
 <section class="bz-card"><h2>События</h2><p>Все срабатывания</p><div id="events"></div></section>
@@ -50,6 +50,12 @@
 <form id="rules">
 <label>Вставьте перед &lt;/head&gt;<textarea rows="4" id="code" readonly></textarea></label>
 <button id="copy" type="button">Скопировать код</button>
+<details id="partner"><summary>Подключить Bazaltix Forms и CRM</summary>
+<p>Для встроенных форм. Ключ храните только на сервере Forms. Скопируйте его до закрытия окна.</p>
+<div class="row"><button id="issue" type="button"></button><button type="button" id="revoke">Отключить</button></div>
+<textarea id="secret" readonly hidden aria-label="Настройки для сервера Forms"></textarea>
+<p>Добавьте к iframe атрибут data-bz-forms. Воронка для CRM</p>
+<pre>form_sent,order_created,order_done</pre></details>
 <label>Шаги воронки через запятую<input required name="steps"></label>
 <p>До пяти событий. Последнее — цель отчёта. Вызывайте после успешного действия на сайте.</p>
 <pre id="example"></pre>

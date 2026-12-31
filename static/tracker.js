@@ -2,7 +2,7 @@
   const script=document.currentScript
   if(!script?.dataset.site||navigator.doNotTrack==='1'||navigator.globalPrivacyControl)return
   const site=script.dataset.site,endpoint=new URL('/api/collect/'+site,script.src)
-  let session,queue=Promise.resolve()
+  let ticket,session,queue=Promise.resolve()
   const key='bz.visit.'+site
   function visit(){
     const now=Date.now()
@@ -31,9 +31,19 @@
       /^[a-zA-Z_-][a-zA-Z0-9_-]{0,31}(?:\.html?)?$/.test(s)||!s?s:'~').join('/').slice(0,160)
     const body=JSON.stringify({sid:visit(),event,path,ref,source:utm('source'),medium:utm('medium'),campaign:utm('campaign')})
     queue=queue.then(()=>fetch(endpoint,{method:'POST',body,mode:'cors',credentials:'omit',
-      referrerPolicy:'no-referrer',keepalive:true,redirect:'error'})).then(res=>res.ok).catch(()=>false)
+      referrerPolicy:'no-referrer',keepalive:true,redirect:'error'})).then(res=>{
+        if(event==='view')ticket=res.headers.get('X-Visit')
+        return res.ok
+      }).catch(()=>false)
     return queue
   }
+  window.addEventListener('message',async e=>{
+    if(e.data!=='bz.forms.visit' || !e.ports[0])return
+    const frame=[...document.querySelectorAll('iframe[data-bz-forms]')].find(f=>f.contentWindow===e.source)
+    if(!frame||new URL(frame.src).origin!==e.origin)return
+    await queue
+    if(ticket&&frame.isConnected)e.ports[0].postMessage(ticket)
+  })
   window.bzTrack=track
   track('view')
 })()

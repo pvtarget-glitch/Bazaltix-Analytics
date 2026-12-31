@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 DB = Path("data/analytics.sqlite")
 PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 sessions = {}
@@ -40,6 +40,7 @@ def database():
 
 
 def cleanup(db):
+    db.execute("DELETE FROM tickets WHERE expires<?",(time.time(),))
     for site in db.execute("SELECT id,keep FROM sites").fetchall():
         db.execute("DELETE FROM visits WHERE site=? AND day<?", (site["id"],day(site["keep"]-1)))
 
@@ -68,6 +69,16 @@ async def lifespan(app):
         CREATE TABLE IF NOT EXISTS hits(
             id INTEGER PRIMARY KEY, visit INTEGER REFERENCES visits(id) ON DELETE CASCADE,
             path TEXT, event TEXT);
+        CREATE TABLE IF NOT EXISTS partners(
+            site TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, digest TEXT UNIQUE);
+        CREATE TABLE IF NOT EXISTS tickets(
+            token TEXT PRIMARY KEY, visit INTEGER REFERENCES visits(id) ON DELETE CASCADE,
+            expires INTEGER);
+        CREATE INDEX IF NOT EXISTS expiry ON tickets(expires);
+        CREATE TABLE IF NOT EXISTS outcomes(
+            site TEXT REFERENCES sites(id) ON DELETE CASCADE, ref TEXT,
+            visit INTEGER REFERENCES visits(id) ON DELETE CASCADE, step INTEGER,
+            PRIMARY KEY(site,ref));
         CREATE INDEX IF NOT EXISTS history ON hits(visit,id);
         """)
         cleanup(db)
@@ -104,7 +115,7 @@ def index():
 @app.get("/.well-known/bazaltix.json")
 def manifest():
     return dict(id="analytics",name="Bazaltix Analytics",spec="1.0",version=VERSION,
-                api=["analytics.reports.v1"],accepts=["analytics.event.v1"],publishes=[])
+                api=["analytics.reports.v1"],accepts=["analytics.event.v1","forms.outcome.v1"],publishes=[])
 
 
 @app.get("/api/health")
@@ -172,7 +183,7 @@ def site_for(db,site):
 @app.get("/api/sites")
 def sites(key=Depends(admin)):
     with database() as db:
-        return dict(version=VERSION,sites=[dict(r) for r in db.execute("SELECT * FROM sites ORDER BY origin")])
+        return dict(version=VERSION,sites=[dict(r) for r in db.execute("SELECT *,EXISTS(SELECT 1 FROM partners WHERE site=sites.id) linked FROM sites ORDER BY origin")])
 
 
 @app.post("/api/sites")
@@ -240,6 +251,8 @@ async def collect(site:str,request:Request):
         hit = Hit.model_validate_json(raw)
     except ValidationError:
         raise HTTPException(400,"Недопустимое событие")
+    if hit.event in ("order_created","order_done"):
+        raise HTTPException(400,"Требуется серверное подтверждение")
     today = day()
     with database() as db:
         if request.headers.get("origin")!=site_for(db,site)["origin"]:
@@ -250,7 +263,67 @@ async def collect(site:str,request:Request):
         db.execute("""INSERT INTO hits(visit,path,event)
                     SELECT id,?,? FROM visits WHERE site=? AND day=? AND sid=?""",
                    (hit.path,hit.event,site,today,sid))
-    return Response(status_code=204,headers={"Access-Control-Allow-Origin":request.headers["origin"],"Vary":"Origin"})
+        headers = {"Access-Control-Allow-Origin":request.headers["origin"],"Vary":"Origin"}
+        if hit.event=="view" and db.execute("SELECT 1 FROM partners WHERE site=?",(site,)).fetchone():
+            ticket=secrets.token_hex(24)
+            db.execute("""INSERT INTO tickets SELECT ?,id,? FROM visits
+                          WHERE site=? AND day=? AND sid=?""",
+                       (ticket,int(time.time())+7200,site,today,sid))
+            headers.update({"X-Visit":ticket,"Access-Control-Expose-Headers":"X-Visit"})
+    return Response(status_code=204,headers=headers)
+
+
+@app.post("/api/sites/{site}/partner")
+def partner(site:str,key=Depends(admin)):
+    secret=secrets.token_hex(32)
+    with database() as db:
+        site_for(db,site)
+        db.execute("INSERT OR REPLACE INTO partners VALUES(?,?)",
+                   (site,hashlib.sha256(secret.encode()).hexdigest()))
+        db.execute("DELETE FROM tickets WHERE visit IN (SELECT id FROM visits WHERE site=?)",(site,))
+    return dict(secret=secret)
+
+
+@app.delete("/api/sites/{site}/partner")
+def revoke(site:str,key=Depends(admin)):
+    with database() as db:
+        db.execute("DELETE FROM partners WHERE site=?",(site,))
+        db.execute("DELETE FROM tickets WHERE visit IN (SELECT id FROM visits WHERE site=?)",(site,))
+    return {}
+
+
+class Outcome(Model):
+    ticket: str = Field(pattern=r"^[a-f0-9]{48}$")
+    ref: str = Field(pattern=r"^[a-f0-9]{32}$")
+    step: int = Field(strict=True,ge=1,le=3)
+
+
+@app.post("/api/v1/outcomes")
+def record(body:Outcome,request:Request):
+    auth=request.headers.get("authorization","")
+    if not re.fullmatch("Bearer [a-f0-9]{64}",auth):
+        raise HTTPException(401)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT site FROM partners WHERE digest=?",
+                       (hashlib.sha256(auth[7:].encode()).hexdigest(),)).fetchone()
+        if not row:
+            raise HTTPException(401)
+        site=row[0]
+        prior=db.execute("SELECT visit,step FROM outcomes WHERE site=? AND ref=?",(site,body.ref)).fetchone()
+        if prior:
+            visit,step=prior
+        else:
+            linked=db.execute("""SELECT visit FROM tickets JOIN visits ON visits.id=tickets.visit
+                              WHERE site=? AND token=? AND expires>=?""",(site,body.ticket,time.time())).fetchone()
+            if not linked:
+                raise HTTPException(410)
+            visit,step=linked[0],0
+        if body.step>step:
+            for event in ("form_sent","order_created","order_done")[step:body.step]:
+                db.execute("INSERT INTO hits(visit,path,event) VALUES(?,'/',?)",(visit,event))
+            db.execute("INSERT OR REPLACE INTO outcomes VALUES(?,?,?,?)",(site,body.ref,visit,body.step))
+    return {"ok":True}
 
 
 @app.get("/api/sites/{site}/report")
@@ -262,7 +335,7 @@ def report(site:str,days:int=30,key=Depends(admin)):
         steps = settings["steps"].split(",")
         dates = {day(i):dict(visits=0,views=0,goals=0) for i in reversed(range(min(days,settings["keep"])))}
         pages,refs,events = Counter(),Counter(),Counter()
-        campaigns = defaultdict(lambda:dict(visits=0,goals=0))
+        campaigns = defaultdict(lambda:dict(visits=0,goals=0,orders=0,done=0))
         funnel = [0]*len(steps)
         previous = None
         rows = db.execute("""SELECT v.id,v.day,v.ref,v.source,v.medium,v.campaign,h.path,h.event
@@ -291,6 +364,11 @@ def report(site:str,days:int=30,key=Depends(admin)):
                 converted=True
                 group["goals"]+=1
                 bucket["goals"]+=1
+        for r in db.execute("""SELECT source,medium,campaign,count(*) orders,sum(step=3) done
+                         FROM outcomes o JOIN visits v ON v.id=o.visit
+                         WHERE v.site=? AND v.day>=? AND step>=2 GROUP BY source,medium,campaign""",
+                         (site,min(dates))):
+            campaigns[r["source"],r["medium"],r["campaign"]].update(orders=r["orders"],done=r["done"])
         return dict(daily=[dict(date=d,**v) for d,v in dates.items()],
                     pages=pages.most_common(10),refs=refs.most_common(10),events=events.most_common(10),
                     campaigns=[dict(source=s,medium=m,campaign=c,**v) for (s,m,c),v in

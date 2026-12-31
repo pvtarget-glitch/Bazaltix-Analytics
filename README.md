@@ -2,7 +2,7 @@
 
 # Bazaltix Analytics
 
-**0.1.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#EC4899`
+**0.2.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#EC4899`
 
 Локальная аналитика для нескольких сайтов в одном контейнере. Сравнивайте рекламные кампании по доле визитов с заявкой. Счётчик работает без cookies, внешних CDN и аккаунтов в облаке. Панель на русском языке.
 
@@ -71,11 +71,13 @@ echo "$ADMIN_PASSWORD"
 uvicorn main:app --host 127.0.0.1 --port 8130 --no-access-log
 ```
 
-### Возможные интеграции
+### Интеграции
+
+[Подключение CMS, Forms и CRM с проверкой на тестовом заказе](INTEGRATIONS.md)
 
 | Продукт | Сценарий |
 | --- | --- |
-| [CMS](https://github.com/pvtarget-glitch/Bazaltix-CMS) | Установка счётчика через панель сайта |
+| [CMS](https://github.com/pvtarget-glitch/Bazaltix-CMS) | Отслеживание после согласия, встроенная форма на главной |
 | [Forms](https://github.com/pvtarget-glitch/Bazaltix-Forms) | Событие отправки без содержимого анкеты |
 | [CRM](https://github.com/pvtarget-glitch/Bazaltix-CRM) | Агрегированные конверсии в заказы при разрешённой обработке |
 
@@ -83,9 +85,9 @@ uvicorn main:app --host 127.0.0.1 --port 8130 --no-access-log
 
 ## English
 
-Bazaltix Analytics 0.1.0 is a standalone website analytics dashboard in Russian. It uses FastAPI, SQLite and a cookie-free tracker. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in at [localhost:8130](http://127.0.0.1:8130) with the generated password. Keep .env private. Try the built-in demo or register an exact site origin and copy its script into the page head. Call `window.bzTrack?.('form_sent')` only after a successful submission.
+Bazaltix Analytics 0.2.0 is a standalone website analytics dashboard in Russian. It uses FastAPI, SQLite and a cookie-free tracker. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in at [localhost:8130](http://127.0.0.1:8130) with the generated password. Keep .env private. Try the built-in demo or register an exact site origin and copy its script into the page head. Call `window.bzTrack?.('form_sent')` only after a successful submission.
 
-The tracker uses a sessionStorage identifier, resets after 30 minutes of inactivity and groups visits by UTC day. Reports use first-touch UTM attribution. The last event is counted once per converting visit. Funnels require ordered steps. Avoid sensitive paths, tags and event names. Use a fixed data-path for private routes. Default retention is 90 days. Back up /app/data with the service stopped. For external sites use HTTPS, restrict administration and rate-limit the public collector. Events may be spoofed. Native CMS, Forms and CRM integrations are planned.
+The tracker uses a sessionStorage identifier, resets after 30 minutes of inactivity and groups visits by UTC day. Reports use first-touch UTM attribution. The last event is counted once per converting visit. Funnels require ordered steps. Avoid sensitive paths, tags and event names. Use a fixed data-path for private routes. Default retention is 90 days. Back up /app/data with the service stopped. For external sites use HTTPS, restrict administration and rate-limit the public collector. Events may be spoofed. Optional CMS, embedded Forms and CRM outcomes are supported. See [integration instructions](INTEGRATIONS.md).
 
 ## Bazaltix
 

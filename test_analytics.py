@@ -85,3 +85,42 @@ class Analytics(unittest.TestCase):
             self.assertGreaterEqual(self.client.put(self.url,headers=self.auth,json=dict(steps=steps,keep=10)).status_code,400)
         self.assertEqual(self.client.get(self.url+"/report?days=-1",headers=self.auth).status_code,400)
         self.assertEqual(self.client.get("/api/health").json()["version"],main.VERSION)
+
+    def test_outcome_chain(self):
+        self.assertNotIn("x-visit",self.send().headers)
+        secret=self.client.post(self.url+"/partner",headers=self.auth).json()["secret"]
+        headers={"Authorization":"Bearer "+secret}
+        ticket=self.send().headers["x-visit"]
+        def post(step,ref="1"*32):
+            return self.client.post("/api/v1/outcomes",headers=headers,
+                                    json=dict(step=step,ticket=ticket,ref=ref))
+        self.assertEqual(self.send(event="order_done").status_code,400)
+        for step in (1,1,2,2,1,3,3):
+            post(step).raise_for_status()
+        post(1,"2"*32).raise_for_status()
+        data=self.report()
+        self.assertEqual(dict(data["events"]),dict(form_sent=2,order_created=1,order_done=1))
+        self.assertEqual(data["daily"][-1]["goals"],1)
+        self.assertEqual(data["campaigns"][0]["done"],1)
+        self.assertNotIn(secret,str(data))
+        self.client.delete(self.url+"/partner",headers=self.auth).raise_for_status()
+        self.assertEqual(post(3).status_code,401)
+        self.assertNotIn("x-visit",self.send().headers)
+
+    def test_partner_isolation_expiry_and_rotation(self):
+        def issue(url):
+            return self.client.post(url+"/partner",headers=self.auth).json()["secret"]
+        original=issue(self.url)
+        ticket=self.send().headers["x-visit"]
+        other=self.client.post("/api/sites",headers=self.auth,json=dict(origin="https://other.org")).json()["id"]
+        def post(secret,ref="1"*32):
+            return self.client.post("/api/v1/outcomes",headers={"Authorization":"Bearer "+secret},
+                                    json=dict(step=1,ticket=ticket,ref=ref)).status_code
+        self.assertEqual(post(issue("/api/sites/"+other)),410)
+        new=issue(self.url)
+        self.assertEqual(post(original),401)
+        self.assertEqual(post(new),410)
+        ticket=self.send().headers["x-visit"]
+        with main.database() as db:
+            db.execute("UPDATE tickets SET expires=0")
+        self.assertEqual(post(new),410)
