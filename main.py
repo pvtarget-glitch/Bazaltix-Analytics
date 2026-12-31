@@ -1,3 +1,4 @@
+import hub_login
 """Bazaltix Analytics: first-touch reports for a single self-hosted installation."""
 import asyncio
 import hashlib
@@ -17,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 DB = Path("data/analytics.sqlite")
 PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 sessions = {}
@@ -143,11 +144,7 @@ async def login(data:Login):
     if not secrets.compare_digest(data.password.encode(),PASSWORD.encode()):
         attempts.append(now)
         raise HTTPException(401,"Неверный пароль")
-    for key in list(sessions):
-        if sessions[key]<now:
-            del sessions[key]
-    token = secrets.token_urlsafe(32)
-    sessions["Bearer "+token] = now+43200
+    token = hub_session("admin",43200)
     return dict(token=token)
 
 
@@ -374,3 +371,17 @@ def report(site:str,days:int=30,key=Depends(admin)):
                     campaigns=[dict(source=s,medium=m,campaign=c,**v) for (s,m,c),v in
                                sorted(campaigns.items(),key=lambda x:-x[1]["visits"])[:100]],
                     funnel=list(zip(steps,funnel)))
+
+
+def hub_session(account,ttl):
+    if account!="admin":
+        return None
+    for k,expiry in list(sessions.items()):
+        if expiry<=time.monotonic():
+            sessions.pop(k,None)
+    token=secrets.token_urlsafe(32)
+    sessions["Bearer "+token]=time.monotonic()+ttl
+    return token
+
+
+hub_login.install(app,"analytics","analytics",lambda:DB,hub_session)
