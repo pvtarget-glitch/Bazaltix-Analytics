@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 DB = Path("data/analytics.sqlite")
 PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 sessions = {}
@@ -295,18 +295,40 @@ class Outcome(Model):
     step: int = Field(strict=True,ge=1,le=3)
 
 
-@app.post("/api/v1/outcomes")
-def record(body:Outcome,request:Request):
+def partner_digest(request):
     auth=request.headers.get("authorization","")
     if not re.fullmatch("Bearer [a-f0-9]{64}",auth):
         raise HTTPException(401)
+    return hashlib.sha256(auth[7:].encode()).hexdigest()
+
+
+def partner_site(db,digest):
+    row=db.execute("SELECT site FROM partners WHERE digest=?",(digest,)).fetchone()
+    if not row:
+        raise HTTPException(401)
+    return row[0]
+
+
+@app.get("/api/v1/outcomes/check")
+def check_partner(request:Request):
+    with database() as db:
+        partner_site(db,partner_digest(request))
+    return dict(service="analytics")
+
+
+@app.post("/api/v1/outcomes/test")
+def test_delivery(body:Outcome,request:Request):
+    with database() as db:
+        partner_site(db,partner_digest(request))
+    return dict(service="analytics",receipt=body.ref,stored=False)
+
+
+@app.post("/api/v1/outcomes")
+def record(body:Outcome,request:Request):
+    digest=partner_digest(request)
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        row=db.execute("SELECT site FROM partners WHERE digest=?",
-                       (hashlib.sha256(auth[7:].encode()).hexdigest(),)).fetchone()
-        if not row:
-            raise HTTPException(401)
-        site=row[0]
+        site=partner_site(db,digest)
         prior=db.execute("SELECT visit,step FROM outcomes WHERE site=? AND ref=?",(site,body.ref)).fetchone()
         if prior:
             visit,step=prior

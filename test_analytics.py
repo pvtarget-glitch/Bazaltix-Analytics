@@ -86,6 +86,22 @@ class Analytics(unittest.TestCase):
         self.assertEqual(self.client.get(self.url+"/report?days=-1",headers=self.auth).status_code,400)
         self.assertEqual(self.client.get("/api/health").json()["version"],main.VERSION)
 
+    def test_diagnostic_receipt(self):
+        route="/api/v1/outcomes"
+        secret=self.client.post(self.url+"/partner",headers=self.auth).json()["secret"]
+        headers={"Authorization":"Bearer "+secret}
+        data=dict(ticket="0"*48,ref="1"*32,step=1)
+        self.assertEqual(self.client.get(route+"/check").status_code,401)
+        self.assertEqual(self.client.get(route+"/check",headers=headers).json(),dict(service="analytics"))
+        r=self.client.post(route+"/test",headers=headers,json=data)
+        self.assertEqual(r.json(),dict(service="analytics",stored=False,receipt=data["ref"]))
+        self.assertEqual(self.client.post(route+"/test",headers=headers,json={}).status_code,422)
+        self.client.delete(self.url+"/partner",headers=self.auth).raise_for_status()
+        self.assertEqual(self.client.post(route+"/test",headers=headers,json=data).status_code,401)
+        with main.database() as db:
+            for table in ("hits","outcomes","visits"):
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0],0)
+
     def test_outcome_chain(self):
         self.assertNotIn("x-visit",self.send().headers)
         secret=self.client.post(self.url+"/partner",headers=self.auth).json()["secret"]

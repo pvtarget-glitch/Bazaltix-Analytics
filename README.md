@@ -2,7 +2,7 @@
 
 # Bazaltix Analytics
 
-**0.3.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#EC4899`
+**0.4.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#EC4899`
 
 Локальная аналитика для нескольких сайтов в одном контейнере. Сравнивайте рекламные кампании по доле визитов с заявкой. Счётчик работает без cookies, внешних CDN и аккаунтов в облаке. Панель на русском языке.
 
@@ -85,7 +85,7 @@ uvicorn main:app --host 127.0.0.1 --port 8130 --no-access-log
 
 ## English
 
-Bazaltix Analytics 0.3.0 is a standalone website analytics dashboard in Russian. It uses FastAPI, SQLite and a cookie-free tracker. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in at [localhost:8130](http://127.0.0.1:8130) with the generated password. Keep .env private. Try the built-in demo or register an exact site origin and copy its script into the page head. Call `window.bzTrack?.('form_sent')` only after a successful submission.
+Bazaltix Analytics 0.4.0 is a standalone website analytics dashboard in Russian. It uses FastAPI, SQLite and a cookie-free tracker. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in at [localhost:8130](http://127.0.0.1:8130) with the generated password. Keep .env private. Try the built-in demo or register an exact site origin and copy its script into the page head. Call `window.bzTrack?.('form_sent')` only after a successful submission.
 
 The tracker uses a sessionStorage identifier, resets after 30 minutes of inactivity and groups visits by UTC day. Reports use first-touch UTM attribution. The last event is counted once per converting visit. Funnels require ordered steps. Avoid sensitive paths, tags and event names. Use a fixed data-path for private routes. Default retention is 90 days. Back up /app/data with the service stopped. For external sites use HTTPS, restrict administration and rate-limit the public collector. Events may be spoofed. Optional CMS, embedded Forms and CRM outcomes are supported. See [integration instructions](INTEGRATIONS.md).
 
@@ -101,3 +101,9 @@ The tracker uses a sessionStorage identifier, resets after 30 minutes of inactiv
 По умолчанию выключен. Для подключения используйте [инструкцию Hub](https://github.com/pvtarget-glitch/Bazaltix-Hub/blob/main/SSO.md) и команду `python3 pair.py enable analytics` в каталоге Hub. Единственная роль admin даёт полный доступ ко всем сайтам панели. Билет действует 30 секунд и используется один раз. Сеанс продукта действует до 15 минут. Локальный вход продолжает работать при остановке Hub. Не публикуйте .env и резервные копии.
 
 Optional [Hub sign-in](https://github.com/pvtarget-glitch/Bazaltix-Hub/blob/main/SSO.md) is disabled by default. Local authentication remains independent. Hub grants an existing local identity for up to 15 minutes.
+
+### Диагностика Hub · 0.4.0
+
+`GET /api/v1/outcomes/check` проверяет ключ партнёра из Forms. `POST /api/v1/outcomes/test` проверяет ключ и формат события и возвращает значение `ref` в поле `receipt`. Приёмник не проверяет привязку к реальному посещению и не записывает конверсии. Для проверки полного пути выполните обычную отправку с тестового сайта.
+
+**English.** Hub 0.8.0 can validate a partner key and send a synthetic outcome. The diagnostic endpoint returns a receipt without linking a visit or modifying reports.
