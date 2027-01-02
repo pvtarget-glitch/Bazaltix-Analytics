@@ -195,7 +195,11 @@ async function refresh(){
   }
 }
 $('refresh').onclick=refresh
-if(token)load()
+if(token){
+  const siteLink=location.hash.match(/^#site=([a-f0-9]{24})$/)
+  if(siteLink)history.replaceState(null,'','/')
+  load(siteLink?.[1])
+}
 else $('login').hidden=false
 $('demo').onclick=async()=>{
   const result=await api('sites','POST',{origin:location.origin})

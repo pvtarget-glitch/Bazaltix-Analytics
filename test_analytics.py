@@ -11,6 +11,19 @@ import main
 
 
 class Analytics(unittest.TestCase):
+    def test_daily_inbox(self):
+        self.assertEqual(main.inbox_events("admin"),[])
+        with main.database() as db:
+            db.executemany("INSERT INTO visits(site,day,sid) VALUES(?,?,?)",
+                [(self.site,main.day(d),str(i)) for d in range(2,9) for i in range(10)])
+            db.execute("INSERT INTO visits(site,day,sid) VALUES(?,?,?)",(self.site,main.day(1),"first"))
+            db.execute("INSERT INTO hits(visit,path,event) VALUES(last_insert_rowid(),'/','form_sent')")
+        self.assertEqual([r['kind'] for r in main.inbox_events('admin')],['drop','goal'])
+        with main.database() as db:
+            db.executemany("INSERT INTO visits(site,day,sid) VALUES(?,?,?)",
+                [(self.site,main.day(1),str(i)) for i in range(19)])
+        self.assertEqual([r['kind'] for r in main.inbox_events('admin')],['surge','goal'])
+
     def setUp(self):
         tmp=self.enterContext(tempfile.TemporaryDirectory())
         password=secrets.token_hex(18)

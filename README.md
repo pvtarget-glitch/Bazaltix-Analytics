@@ -2,11 +2,17 @@
 
 # Bazaltix Analytics
 
-**0.4.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#EC4899`
+**0.5.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#EC4899`
 
 Локальная аналитика для нескольких сайтов в одном контейнере. Сравнивайте рекламные кампании по доле визитов с заявкой. Счётчик работает без cookies, внешних CDN и аккаунтов в облаке. Панель на русском языке.
 
 ![Обзор сайта с демонстрационными данными](assets/preview.png)
+
+## Центр уведомлений Hub
+
+Лента показывает одно событие на сайт, если вчера достигнута последняя настроенная цель, и отдельно сообщает о росте или падении посещаемости хотя бы вдвое. Сравнение идёт с семью предыдущими днями при среднем от 10 визитов и наличии данных за первый день периода. Нужен срок хранения не менее девяти дней. Границы дня по UTC. После полуночи сводка меняется. Адреса и идентификаторы посетителей остаются в Analytics.
+
+Для подключения настройте [единый вход Hub 0.20.0](https://github.com/pvtarget-glitch/Bazaltix-Hub/blob/main/SSO.md) и назначьте локальный аккаунт. Приложение работает самостоятельно без Hub и Notify.
 
 ## Установка на Linux
 
@@ -85,7 +91,7 @@ uvicorn main:app --host 127.0.0.1 --port 8130 --no-access-log
 
 ## English
 
-Bazaltix Analytics 0.4.0 is a standalone website analytics dashboard in Russian. It uses FastAPI, SQLite and a cookie-free tracker. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in at [localhost:8130](http://127.0.0.1:8130) with the generated password. Keep .env private. Try the built-in demo or register an exact site origin and copy its script into the page head. Call `window.bzTrack?.('form_sent')` only after a successful submission.
+Bazaltix Analytics 0.5.0 is a standalone website analytics dashboard in Russian. It uses FastAPI, SQLite and a cookie-free tracker. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in at [localhost:8130](http://127.0.0.1:8130) with the generated password. Keep .env private. Try the built-in demo or register an exact site origin and copy its script into the page head. Call `window.bzTrack?.('form_sent')` only after a successful submission.
 
 The tracker uses a sessionStorage identifier, resets after 30 minutes of inactivity and groups visits by UTC day. Reports use first-touch UTM attribution. The last event is counted once per converting visit. Funnels require ordered steps. Avoid sensitive paths, tags and event names. Use a fixed data-path for private routes. Default retention is 90 days. Back up /app/data with the service stopped. For external sites use HTTPS, restrict administration and rate-limit the public collector. Events may be spoofed. Optional CMS, embedded Forms and CRM outcomes are supported. See [integration instructions](INTEGRATIONS.md).
 

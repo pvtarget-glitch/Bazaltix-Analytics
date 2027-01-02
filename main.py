@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 DB = Path("data/analytics.sqlite")
 PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 sessions = {}
@@ -406,4 +406,25 @@ def hub_session(account,ttl):
     return token
 
 
+def inbox_events(account):
+    # Compare complete UTC days. A day without visits counts as zero.
+    yesterday=day(1)
+    at=int(datetime.fromisoformat(day()).replace(tzinfo=timezone.utc).timestamp())
+    events=[]
+    with database() as db:
+        for site,steps,keep in db.execute("SELECT id,steps,keep FROM sites ORDER BY id"):
+            counts=dict(db.execute("""SELECT day,count(*) FROM visits WHERE site=?
+                AND day BETWEEN ? AND ? GROUP BY day""",(site,day(8),yesterday)))
+            goal=db.execute("""SELECT 1 FROM visits v JOIN hits h ON v.id=h.visit
+                WHERE v.site=? AND v.day=? AND h.event=? LIMIT 1""",(site,yesterday,steps.split(",")[-1])).fetchone()
+            total=counts.get(yesterday,0)
+            mean=(sum(counts.values())-total)/7
+            if goal:
+                events.append(dict(id=at,at=at,kind="goal",obj=site))
+            if keep>=9 and mean>=10 and day(8) in counts and (total<=mean/2 or total>=2*mean):
+                events.append(dict(id=at,at=at,kind="drop" if total<mean else "surge",obj=site))
+    return sorted(events,key=lambda e:e["kind"]=="goal")[:30]
+
+
+hub_login.install_feed(app,"analytics",lambda:DB,inbox_events)
 hub_login.install(app,"analytics","analytics",lambda:DB,hub_session)
